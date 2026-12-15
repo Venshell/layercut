@@ -75,12 +75,17 @@ consequence of not giving Notice is set out in Section 3.4.
 III. Commercial Notice
 
 3.1 Upon starting any Commercial Use, the user shall send a
-    Notice to the Author containing only: the name of the user,
+    Notice to the Author containing: the name of the user,
     the form of use (a/b/c/d/e above), and the start date.
     For item (d), "upon starting" means when Output Files are
     first used commercially. The same user needs to send a
     Notice only once per form of use; a change of user entity
     (merger, renaming, etc.) requires a new Notice.
+    The Notice shall follow the format published at
+    https://github.com/Venshell/CNL and shall include all
+    mandatory particulars specified therein; a Notice omitting
+    any mandatory particular is ineffective until completed,
+    and takes effect upon sending of the completed Notice.
 3.2 The Notice is a synchronous obligation: it takes effect
     upon sending. No confirmation, reply or permission from
     the Author is required, and the Author's silence or
