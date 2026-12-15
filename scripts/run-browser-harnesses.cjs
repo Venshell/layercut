@@ -18,6 +18,13 @@
  *    of this process entirely.
  *  - `--virtual-time-budget` gives each page time to finish its async work
  *    (image decoding, rasterization, react render) before the DOM is captured.
+ *    The budget is virtual, not real: the clock fast-forwards while the page
+ *    waits on real decode work, so on a loaded CI runner it can expire before
+ *    a long chain of sequential image decodes lands, and the dump then shows
+ *    the harness's initial "running" placeholder. That is an incomplete dump,
+ *    not a verdict — such harnesses are retried (HARNESS_ATTEMPTS, default 3)
+ *    with a fresh browser profile. A real FAIL verdict is never retried, and
+ *    a harness that never finishes still fails after the last attempt.
  */
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -34,8 +41,9 @@ const HARNESSES = [
   'export-naming-regressions',
 ];
 const PORT = Number(process.env.HARNESS_PORT || 5399);
-const VIRTUAL_TIME_MS = Number(process.env.HARNESS_VIRTUAL_TIME || 30000);
+const VIRTUAL_TIME_MS = Number(process.env.HARNESS_VIRTUAL_TIME || 120000);
 const DUMP_TIMEOUT_MS = Number(process.env.HARNESS_TIMEOUT || 120000);
+const MAX_ATTEMPTS = Math.max(1, Number(process.env.HARNESS_ATTEMPTS || 3));
 
 function findBrowser() {
   if (process.env.BROWSER_PATH) {
@@ -120,21 +128,30 @@ function dumpDomToFile(browser, url, profileDir, outFile) {
   });
 }
 
-/** Read the harness verdict out of a dumped page. */
+/**
+ * Read the harness verdict out of a dumped page. `state` is 'pass', 'fail'
+ * (the harness finished and reported a failure), or 'incomplete' (the dump
+ * caught the page before it finished: still showing its "running"
+ * placeholder, or the page never ran at all). Only 'incomplete' is retried.
+ */
 function verdictOf(dom) {
   const structured = /<pre id="result">(\{[\s\S]*?\})<\/pre>/.exec(dom);
   if (structured) {
     try {
       const parsed = JSON.parse(structured[1]);
-      return { ok: parsed.passed === parsed.total, label: `${parsed.passed}/${parsed.total}` };
+      const ok = parsed.passed === parsed.total;
+      return { state: ok ? 'pass' : 'fail', label: `${parsed.passed}/${parsed.total}` };
     } catch { /* fall through to the plain-text form */ }
   }
   const plain = /<pre id="result">([\s\S]*?)<\/pre>/.exec(dom);
   if (plain) {
     const text = plain[1].trim();
-    return text.startsWith('PASS') ? { ok: true, label: 'PASS' } : { ok: false, label: text.split('\n')[0] };
+    if (text === 'running') return { state: 'incomplete', label: 'running' };
+    return text.startsWith('PASS')
+      ? { state: 'pass', label: 'PASS' }
+      : { state: 'fail', label: text.split('\n')[0] };
   }
-  return { ok: false, label: 'no #result element (page did not run)' };
+  return { state: 'incomplete', label: 'no #result element (page did not run)' };
 }
 
 async function main() {
@@ -161,23 +178,30 @@ async function main() {
   try {
     stop = await startServer();
     for (const name of HARNESSES) {
-      const profileDir = path.join(tmpRoot, `profile-${name}`);
-      const outFile = path.join(tmpRoot, `${name}.html`);
       const url = `http://localhost:${PORT}/scripts/${name}.html`;
-      let line;
-      try {
-        await dumpDomToFile(browser, url, profileDir, outFile);
-        const { ok, label } = verdictOf(fs.readFileSync(outFile, 'utf8'));
-        if (!ok) failed++;
-        line = `${ok ? 'PASS' : 'FAIL'} ${name} (${label})`;
-      } catch (error) {
-        failed++;
-        line = `FAIL ${name} (${error.message})`;
-      } finally {
-        fs.rmSync(profileDir, { recursive: true, force: true });
-        fs.rmSync(outFile, { force: true });
+      let verdict = null;
+      let attempt = 0;
+      while (attempt < MAX_ATTEMPTS) {
+        attempt++;
+        const profileDir = path.join(tmpRoot, `profile-${name}-${attempt}`);
+        const outFile = path.join(tmpRoot, `${name}-${attempt}.html`);
+        try {
+          await dumpDomToFile(browser, url, profileDir, outFile);
+          verdict = verdictOf(fs.readFileSync(outFile, 'utf8'));
+        } catch (error) {
+          verdict = { state: 'fail', label: error.message };
+        } finally {
+          fs.rmSync(profileDir, { recursive: true, force: true });
+          fs.rmSync(outFile, { force: true });
+        }
+        // Only an incomplete dump (virtual clock expired mid-decode) earns
+        // another attempt; a finished FAIL is a real regression.
+        if (verdict.state !== 'incomplete') break;
       }
-      console.log(line);
+      const ok = verdict.state === 'pass';
+      if (!ok) failed++;
+      const attemptsNote = attempt > 1 ? `, attempt ${attempt}/${MAX_ATTEMPTS}` : '';
+      console.log(`${ok ? 'PASS' : 'FAIL'} ${name} (${verdict.label}${attemptsNote})`);
     }
   } finally {
     if (stop) stop();
