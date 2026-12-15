@@ -3,6 +3,7 @@ name = "layercut"
 version = "0.4.1"
 description = "LayerCut - non-destructive 2D layer occlusion & layered export tool"
 authors = ["LayerCut"]
+license = "LicenseRef-CNL-2.0"
 edition = "2021"
 
 [lib]

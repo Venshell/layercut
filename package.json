@@ -4,7 +4,7 @@
   "version": "0.4.1",
   "type": "module",
   "description": "LayerCut - non-destructive 2D layer occlusion & layered export tool",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "LicenseRef-CNL-2.0",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
